@@ -106,8 +106,9 @@ dev server when available; install browsers once with `npx playwright install ch
 2. Create the database in Vercel: **Storage → Create Database → Postgres** (Neon-backed) and
    **Connect** it to the project for Production, Preview and Development.
    Vercel injects the connection strings itself (`DATABASE_URL` and `DATABASE_URL_UNPOOLED`,
-   or the older `POSTGRES_PRISMA_URL` / `POSTGRES_URL_NON_POOLING`); `src/lib/database-url.ts`
-   resolves whichever pair is present, so no URL ever has to be pasted by hand.
+   the older `POSTGRES_PRISMA_URL` / `POSTGRES_URL_NON_POOLING`, or the discrete `PG*` parts);
+   `src/lib/database-url.ts` resolves whichever set is present, so no URL ever has to be pasted
+   by hand.
 3. Add `AUTH_SECRET` under Project Settings → Environment Variables (all environments):
    ```bash
    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
