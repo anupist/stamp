@@ -93,6 +93,22 @@ dev server when available; install browsers once with `npx playwright install ch
 ## Production notes
 
 - Use a managed PostgreSQL instance; set a strong `AUTH_SECRET` and production `DATABASE_URL`.
+- Keep `DIRECT_URL` pointing at the non-pooled connection string — `prisma migrate deploy` fails
+  through poolers, while the app itself should use the pooled `DATABASE_URL`.
 - Run `prisma migrate deploy` during release, not `migrate dev`.
 - Serve over HTTPS; credentials are sent to the Auth.js callback endpoint.
 - Keep `AUDIT` and ledger tables; never attempt to update or delete their rows.
+
+## Deploying to Netlify
+
+1. Create a Neon project (or any managed Postgres) and copy both connection strings.
+2. Set these environment variables in Netlify (scope: Builds + Functions):
+   `DATABASE_URL` (pooled, append `?sslmode=require&pgbouncer=true&connection_limit=1`),
+   `DIRECT_URL` (direct), `AUTH_SECRET`, and `NODE_VERSION=22`.
+3. Apply the schema and seed once, from your machine, against `DIRECT_URL`:
+   `npx prisma migrate deploy` then `npm run db:seed`.
+4. Import the repository in Netlify; `netlify.toml` sets the build command and publish directory.
+
+`binaryTargets` in `prisma/schema.prisma` includes `rhel-openssl-3.0.x` so the Prisma query engine
+loads inside Netlify Functions. A missing engine at runtime is reported as
+"Query engine library not found".
