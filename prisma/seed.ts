@@ -2,8 +2,17 @@ import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { PERMISSIONS, ROLE_DEFINITIONS } from "../src/lib/permissions";
+import { resolveDatabaseUrls } from "../src/lib/database-url";
 
-const prisma = new PrismaClient();
+const { pooled } = resolveDatabaseUrls();
+
+if (!pooled) {
+  throw new Error(
+    "No Postgres connection string found. Set DATABASE_URL, or run `npm run db:pull` first.",
+  );
+}
+
+const prisma = new PrismaClient({ datasourceUrl: pooled });
 
 async function main() {
   console.log("Seeding permissions and roles...");

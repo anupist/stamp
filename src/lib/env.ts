@@ -1,4 +1,16 @@
 import { z } from "zod";
+import { resolveDatabaseUrls } from "@/lib/database-url";
+
+// Vercel injects its own variable names when a Postgres store is connected, so
+// resolve the URL here instead of requiring a hand-written DATABASE_URL.
+const { pooled } = resolveDatabaseUrls();
+
+if (!pooled) {
+  throw new Error(
+    "Invalid environment configuration — no Postgres connection string found. " +
+      "Connect a database in Vercel (or set DATABASE_URL / POSTGRES_PRISMA_URL / POSTGRES_URL).",
+  );
+}
 
 const envSchema = z.object({
   DATABASE_URL: z
@@ -15,7 +27,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse({ ...process.env, DATABASE_URL: pooled });
 
 if (!parsed.success) {
   const details = parsed.error.issues

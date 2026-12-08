@@ -101,21 +101,28 @@ dev server when available; install browsers once with `npx playwright install ch
 
 ## Deploying to Vercel
 
-1. Create a Neon project (or any managed Postgres) and copy both connection strings.
-2. Apply the schema and seed once, from your machine, against the direct URL:
-   ```bash
-   DATABASE_URL="<direct-url>" DIRECT_URL="<direct-url>" npx prisma migrate deploy
-   SEED_ADMIN_PASSWORD="<strong-password>" npm run db:seed
-   ```
-3. Import the repository in Vercel (framework preset: Next.js). `vercel.json` sets the build
+1. Import the repository in Vercel (framework preset: Next.js). `vercel.json` sets the build
    command to `npm run build`, which runs `prisma generate` before `next build`.
-4. Add these environment variables in Project Settings → Environment Variables
-   (Production, Preview and Development):
-   `DATABASE_URL` (pooled, `?sslmode=require&pgbouncer=true&connection_limit=1`),
-   `DIRECT_URL` (direct), `AUTH_SECRET`. Set `AUTH_URL` to the production domain (optional —
-   `trustHost: true` is already configured).
-5. Pick the function region closest to the database (e.g. `sin1` for Neon Singapore) in
-   Project Settings → Functions.
+2. Create the database in Vercel: **Storage → Create Database → Postgres** (Neon-backed) and
+   **Connect** it to the project for Production, Preview and Development.
+   Vercel injects the connection strings itself (`DATABASE_URL` and `DATABASE_URL_UNPOOLED`,
+   or the older `POSTGRES_PRISMA_URL` / `POSTGRES_URL_NON_POOLING`); `src/lib/database-url.ts`
+   resolves whichever pair is present, so no URL ever has to be pasted by hand.
+3. Add `AUTH_SECRET` under Project Settings → Environment Variables (all environments):
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+   ```
+   `AUTH_URL` is optional — `trustHost: true` is already configured.
+4. Apply the schema and seed once, from your machine:
+   ```bash
+   npm run db:pull      # vercel env pull .env.vercel (connection strings + secrets)
+   npm run db:deploy    # prisma migrate deploy
+   npm run db:seed      # roles, permissions, admin user
+   ```
+   `prisma.config.ts` reads `.env.vercel` first, so these commands target the Vercel database
+   without any manual URL export.
+5. Pick the function region closest to the database (e.g. `sin1`) in Project Settings → Functions,
+   then redeploy (environment changes never apply to existing deployments).
 
 `binaryTargets` in `prisma/schema.prisma` includes `rhel-openssl-3.0.x` so the Prisma query engine
 loads inside Vercel's AWS Lambda functions. A missing engine at runtime is reported as

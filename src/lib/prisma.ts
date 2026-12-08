@@ -8,6 +8,9 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
+    // Explicit URL so provider-injected names (Vercel/Neon) work without
+    // rewriting the datasource block in schema.prisma.
+    datasourceUrl: env.DATABASE_URL,
     log: env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
