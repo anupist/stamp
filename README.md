@@ -99,16 +99,24 @@ dev server when available; install browsers once with `npx playwright install ch
 - Serve over HTTPS; credentials are sent to the Auth.js callback endpoint.
 - Keep `AUDIT` and ledger tables; never attempt to update or delete their rows.
 
-## Deploying to Netlify
+## Deploying to Vercel
 
 1. Create a Neon project (or any managed Postgres) and copy both connection strings.
-2. Set these environment variables in Netlify (scope: Builds + Functions):
-   `DATABASE_URL` (pooled, append `?sslmode=require&pgbouncer=true&connection_limit=1`),
-   `DIRECT_URL` (direct), `AUTH_SECRET`, and `NODE_VERSION=22`.
-3. Apply the schema and seed once, from your machine, against `DIRECT_URL`:
-   `npx prisma migrate deploy` then `npm run db:seed`.
-4. Import the repository in Netlify; `netlify.toml` sets the build command and publish directory.
+2. Apply the schema and seed once, from your machine, against the direct URL:
+   ```bash
+   DATABASE_URL="<direct-url>" DIRECT_URL="<direct-url>" npx prisma migrate deploy
+   SEED_ADMIN_PASSWORD="<strong-password>" npm run db:seed
+   ```
+3. Import the repository in Vercel (framework preset: Next.js). `vercel.json` sets the build
+   command to `npm run build`, which runs `prisma generate` before `next build`.
+4. Add these environment variables in Project Settings → Environment Variables
+   (Production, Preview and Development):
+   `DATABASE_URL` (pooled, `?sslmode=require&pgbouncer=true&connection_limit=1`),
+   `DIRECT_URL` (direct), `AUTH_SECRET`. Set `AUTH_URL` to the production domain (optional —
+   `trustHost: true` is already configured).
+5. Pick the function region closest to the database (e.g. `sin1` for Neon Singapore) in
+   Project Settings → Functions.
 
 `binaryTargets` in `prisma/schema.prisma` includes `rhel-openssl-3.0.x` so the Prisma query engine
-loads inside Netlify Functions. A missing engine at runtime is reported as
+loads inside Vercel's AWS Lambda functions. A missing engine at runtime is reported as
 "Query engine library not found".

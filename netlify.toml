@@ -1,9 +1,0 @@
-[build]
-  command = "npm run build"
-  publish = ".next"
-
-[build.environment]
-  NODE_VERSION = "22"
-
-# The Next.js runtime is installed automatically by Netlify when a Next.js
-# project is detected. Do not pin @netlify/plugin-nextjs here.
