@@ -1,0 +1,577 @@
+// Stamp Business Management System
+// PostgreSQL + Prisma. Monetary values use DECIMAL; quantities use INTEGER.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum InvestorStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum InvestorTransactionType {
+  INVESTMENT
+  WITHDRAWAL
+  REVERSAL
+}
+
+enum FinancialAccountType {
+  CASH
+  BANK
+  MOBILE_BANKING
+}
+
+enum FinancialTransactionType {
+  INVESTOR_INVESTMENT
+  INVESTOR_WITHDRAWAL
+  PURCHASE_PAYMENT
+  SALE_RECEIPT
+  EXPENSE_PAYMENT
+  TRANSFER_IN
+  TRANSFER_OUT
+  ADJUSTMENT
+  REVERSAL
+}
+
+enum FinancialTransactionStatus {
+  COMPLETED
+  REVERSED
+}
+
+enum DocumentStatus {
+  COMPLETED
+  REVERSED
+}
+
+enum InventoryMovementType {
+  OPENING
+  PURCHASE
+  SALE
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  REVERSAL
+}
+
+enum StockAdjustmentType {
+  OPENING
+  INCREASE
+  DECREASE
+}
+
+enum ChargeAllocationMethod {
+  BY_VALUE
+  BY_QUANTITY
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  REVERSE
+  LOGIN
+  LOGOUT
+  PASSWORD_CHANGE
+}
+
+// ---------------------------------------------------------------------------
+// Authentication & access control
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  roleId       String
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  createdFinancialTransactions  FinancialTransaction[] @relation("FinancialTransactionCreatedBy")
+  createdPurchases              Purchase[]             @relation("PurchaseCreatedBy")
+  reversedPurchases             Purchase[]             @relation("PurchaseReversedBy")
+  createdSales                  Sale[]                 @relation("SaleCreatedBy")
+  reversedSales                 Sale[]                 @relation("SaleReversedBy")
+  createdExpenses               Expense[]              @relation("ExpenseCreatedBy")
+  reversedExpenses              Expense[]              @relation("ExpenseReversedBy")
+  createdAdjustments            StockAdjustment[]      @relation("AdjustmentCreatedBy")
+  reversedAdjustments           StockAdjustment[]      @relation("AdjustmentReversedBy")
+  createdInvestorTransactions   InvestorTransaction[]  @relation("InvestorTransactionCreatedBy")
+  reversedInvestorTransactions  InvestorTransaction[]  @relation("InvestorTransactionReversedBy")
+  inventoryMovements            InventoryMovement[]    @relation("MovementCreatedBy")
+  auditLogs                     AuditLog[]
+
+  @@index([roleId])
+  @@index([isActive])
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  label       String
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  label       String
+  group       String
+  description String?
+  createdAt   DateTime @default(now())
+
+  roles RolePermission[]
+
+  @@index([group])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+// ---------------------------------------------------------------------------
+// Investors
+// ---------------------------------------------------------------------------
+
+model Investor {
+  id        String         @id @default(cuid())
+  code      String         @unique
+  name      String
+  phone     String
+  email     String?
+  address   String?
+  status    InvestorStatus @default(ACTIVE)
+  notes     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  transactions InvestorTransaction[]
+
+  @@index([status])
+  @@index([name])
+}
+
+model InvestorTransaction {
+  id                    String                  @id @default(cuid())
+  reference             String                  @unique
+  investorId            String
+  type                  InvestorTransactionType
+  // Signed amount: investment is positive, withdrawal is negative.
+  // A reversal is the exact negation of the original transaction.
+  amount                Decimal                 @db.Decimal(18, 2)
+  transactionDate       DateTime
+  financialTransactionId String?                @unique
+  status                DocumentStatus          @default(COMPLETED)
+  reversesId            String?                 @unique
+  description           String?
+  reversedAt            DateTime?
+  reversedById          String?
+  createdById           String
+  createdAt             DateTime                @default(now())
+
+  investor             Investor              @relation(fields: [investorId], references: [id], onDelete: Restrict)
+  financialTransaction FinancialTransaction? @relation("InvestorTransactionFinancial", fields: [financialTransactionId], references: [id], onDelete: Restrict)
+  reverses             InvestorTransaction?  @relation("InvestorTransactionReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversalEntry        InvestorTransaction?  @relation("InvestorTransactionReversal")
+  reversedBy           User?                 @relation("InvestorTransactionReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  createdBy            User                  @relation("InvestorTransactionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([investorId, transactionDate])
+  @@index([type])
+  @@index([status])
+  @@index([createdById])
+}
+
+// ---------------------------------------------------------------------------
+// Financial accounts & ledger
+// ---------------------------------------------------------------------------
+
+model FinancialAccount {
+  id             String              @id @default(cuid())
+  code           String              @unique
+  name           String
+  type           FinancialAccountType
+  accountNumber  String?
+  bankName       String?
+  openingBalance Decimal             @default(0) @db.Decimal(18, 2)
+  currentBalance Decimal             @default(0) @db.Decimal(18, 2)
+  isActive       Boolean             @default(true)
+  notes          String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  transactions        FinancialTransaction[]
+  purchases           Purchase[]
+  sales               Sale[]
+  expenses            Expense[]
+
+  @@index([isActive])
+  @@index([type])
+}
+
+model FinancialTransaction {
+  id              String                     @id @default(cuid())
+  reference       String                     @unique
+  accountId       String
+  type            FinancialTransactionType
+  // Signed: credit positive, debit negative.
+  amount          Decimal                    @db.Decimal(18, 2)
+  balanceAfter    Decimal                    @db.Decimal(18, 2)
+  transactionDate DateTime
+  description     String
+  status          FinancialTransactionStatus @default(COMPLETED)
+  reversesId      String?                    @unique
+  sourceType      String?
+  sourceId        String?
+  transferGroupId String?
+  createdById     String?
+  createdAt       DateTime                   @default(now())
+
+  account            FinancialAccount     @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  reverses           FinancialTransaction? @relation("FinancialReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversalEntry      FinancialTransaction? @relation("FinancialReversal")
+  createdBy          User?                @relation("FinancialTransactionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  investorTransaction InvestorTransaction? @relation("InvestorTransactionFinancial")
+
+  @@index([accountId, transactionDate])
+  @@index([sourceType, sourceId])
+  @@index([transferGroupId])
+  @@index([transactionDate])
+  @@index([status])
+  @@index([createdById])
+}
+
+// ---------------------------------------------------------------------------
+// Stamps & inventory
+// ---------------------------------------------------------------------------
+
+model StampCategory {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  description  String?
+  unit         String   @default("piece")
+  reorderLevel Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  balance           InventoryBalance?
+  purchaseItems     PurchaseItem[]
+  saleItems         SaleItem[]
+  movements         InventoryMovement[]
+  stockAdjustments  StockAdjustment[]
+
+  @@index([isActive])
+  @@index([name])
+}
+
+model InventoryBalance {
+  id              String   @id @default(cuid())
+  stampCategoryId String   @unique
+  quantity        Int      @default(0)
+  averageCost     Decimal  @default(0) @db.Decimal(18, 4)
+  inventoryValue  Decimal  @default(0) @db.Decimal(18, 2)
+  updatedAt       DateTime @updatedAt
+
+  stampCategory StampCategory @relation(fields: [stampCategoryId], references: [id], onDelete: Restrict)
+}
+
+model InventoryMovement {
+  id                String                @id @default(cuid())
+  reference         String?
+  stampCategoryId   String
+  type              InventoryMovementType
+  quantityDelta     Int
+  unitCost          Decimal               @db.Decimal(18, 4)
+  valueDelta        Decimal               @db.Decimal(18, 2)
+  quantityBefore    Int
+  quantityAfter     Int
+  averageCostAfter  Decimal               @db.Decimal(18, 4)
+  inventoryValueAfter Decimal             @db.Decimal(18, 2)
+  purchaseId        String?
+  saleId            String?
+  stockAdjustmentId String?
+  reversesId        String?               @unique
+  description       String?
+  createdById       String
+  createdAt         DateTime              @default(now())
+
+  stampCategory   StampCategory   @relation(fields: [stampCategoryId], references: [id], onDelete: Restrict)
+  purchase        Purchase?       @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  sale            Sale?           @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  stockAdjustment StockAdjustment? @relation(fields: [stockAdjustmentId], references: [id], onDelete: Restrict)
+  reverses        InventoryMovement? @relation("MovementReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversalEntry   InventoryMovement? @relation("MovementReversal")
+  createdBy       User            @relation("MovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([stampCategoryId, createdAt])
+  @@index([purchaseId])
+  @@index([saleId])
+  @@index([stockAdjustmentId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+model StockAdjustment {
+  id              String              @id @default(cuid())
+  reference       String              @unique
+  stampCategoryId String
+  type            StockAdjustmentType
+  quantity        Int
+  unitCost        Decimal             @db.Decimal(18, 4)
+  totalCost       Decimal             @db.Decimal(18, 2)
+  reason          String
+  adjustmentDate  DateTime
+  status          DocumentStatus      @default(COMPLETED)
+  reversalOfId    String?             @unique
+  reversedAt      DateTime?
+  reversedById    String?
+  createdById     String
+  createdAt       DateTime            @default(now())
+
+  stampCategory StampCategory       @relation(fields: [stampCategoryId], references: [id], onDelete: Restrict)
+  reversalOf    StockAdjustment?    @relation("AdjustmentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversalEntry StockAdjustment?    @relation("AdjustmentReversal")
+  reversedBy    User?               @relation("AdjustmentReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  createdBy     User                @relation("AdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  movements     InventoryMovement[]
+
+  @@index([stampCategoryId, adjustmentDate])
+  @@index([status])
+  @@index([createdById])
+}
+
+// ---------------------------------------------------------------------------
+// Purchases
+// ---------------------------------------------------------------------------
+
+model Purchase {
+  id                 String         @id @default(cuid())
+  reference          String         @unique
+  supplierName       String
+  supplierContact    String?
+  purchaseDate       DateTime
+  financialAccountId String
+  subtotal           Decimal        @db.Decimal(18, 2)
+  chargesTotal       Decimal        @default(0) @db.Decimal(18, 2)
+  totalCost          Decimal        @db.Decimal(18, 2)
+  status             DocumentStatus @default(COMPLETED)
+  notes              String?
+  reversalOfId       String?        @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  createdById        String
+  createdAt          DateTime       @default(now())
+
+  financialAccount FinancialAccount @relation(fields: [financialAccountId], references: [id], onDelete: Restrict)
+  reversalOf       Purchase?        @relation("PurchaseReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversalEntry    Purchase?        @relation("PurchaseReversal")
+  reversedBy       User?            @relation("PurchaseReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  createdBy        User             @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  items            PurchaseItem[]
+  charges          PurchaseCharge[]
+  movements        InventoryMovement[]
+
+  @@index([purchaseDate])
+  @@index([status])
+  @@index([financialAccountId])
+  @@index([createdById])
+}
+
+model PurchaseItem {
+  id               String  @id @default(cuid())
+  purchaseId       String
+  stampCategoryId  String
+  quantity         Int
+  unitPrice        Decimal @db.Decimal(18, 2)
+  lineSubtotal     Decimal @db.Decimal(18, 2)
+  allocatedCharges Decimal @default(0) @db.Decimal(18, 2)
+  totalCost        Decimal @db.Decimal(18, 2)
+  unitCost         Decimal @db.Decimal(18, 4)
+
+  purchase      Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  stampCategory StampCategory @relation(fields: [stampCategoryId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseId, stampCategoryId])
+  @@index([stampCategoryId])
+}
+
+model PurchaseChargeType {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  charges PurchaseCharge[]
+}
+
+model PurchaseCharge {
+  id               String                @id @default(cuid())
+  purchaseId       String
+  chargeTypeId     String
+  description      String?
+  amount           Decimal               @db.Decimal(18, 2)
+  allocationMethod ChargeAllocationMethod @default(BY_VALUE)
+
+  purchase   Purchase           @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  chargeType PurchaseChargeType @relation(fields: [chargeTypeId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+  @@index([chargeTypeId])
+}
+
+// ---------------------------------------------------------------------------
+// Sales
+// ---------------------------------------------------------------------------
+
+model Sale {
+  id                 String         @id @default(cuid())
+  reference          String         @unique
+  customerName       String
+  customerPhone      String?
+  saleDate           DateTime
+  financialAccountId String
+  subtotal           Decimal        @db.Decimal(18, 2)
+  totalCost          Decimal        @db.Decimal(18, 2)
+  grossProfit        Decimal        @db.Decimal(18, 2)
+  status             DocumentStatus @default(COMPLETED)
+  notes              String?
+  reversalOfId       String?        @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  createdById        String
+  createdAt          DateTime       @default(now())
+
+  financialAccount FinancialAccount @relation(fields: [financialAccountId], references: [id], onDelete: Restrict)
+  reversalOf       Sale?            @relation("SaleReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversalEntry    Sale?            @relation("SaleReversal")
+  reversedBy       User?            @relation("SaleReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  createdBy        User             @relation("SaleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  items            SaleItem[]
+  movements        InventoryMovement[]
+
+  @@index([saleDate])
+  @@index([status])
+  @@index([financialAccountId])
+  @@index([createdById])
+}
+
+model SaleItem {
+  id              String  @id @default(cuid())
+  saleId          String
+  stampCategoryId String
+  quantity        Int
+  unitPrice       Decimal @db.Decimal(18, 2)
+  lineTotal       Decimal @db.Decimal(18, 2)
+  unitCost        Decimal @db.Decimal(18, 4)
+  totalCost       Decimal @db.Decimal(18, 2)
+  grossProfit     Decimal @db.Decimal(18, 2)
+
+  sale          Sale          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  stampCategory StampCategory @relation(fields: [stampCategoryId], references: [id], onDelete: Restrict)
+
+  @@unique([saleId, stampCategoryId])
+  @@index([stampCategoryId])
+}
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+model ExpenseCategory {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  expenses Expense[]
+}
+
+model Expense {
+  id                 String         @id @default(cuid())
+  reference          String         @unique
+  expenseCategoryId  String
+  description        String
+  amount             Decimal        @db.Decimal(18, 2)
+  expenseDate        DateTime
+  financialAccountId String
+  status             DocumentStatus @default(COMPLETED)
+  reversalOfId       String?        @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  createdById        String
+  createdAt          DateTime       @default(now())
+
+  expenseCategory  ExpenseCategory @relation(fields: [expenseCategoryId], references: [id], onDelete: Restrict)
+  financialAccount FinancialAccount @relation(fields: [financialAccountId], references: [id], onDelete: Restrict)
+  reversalOf       Expense?        @relation("ExpenseReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversalEntry    Expense?        @relation("ExpenseReversal")
+  reversedBy       User?           @relation("ExpenseReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  createdBy        User            @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([expenseDate])
+  @@index([status])
+  @@index([financialAccountId])
+  @@index([expenseCategoryId])
+  @@index([createdById])
+}
+
+// ---------------------------------------------------------------------------
+// Supporting tables
+// ---------------------------------------------------------------------------
+
+model DocumentSequence {
+  key       String   @id
+  value     Int
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  userId      String?
+  action      AuditAction
+  entityType  String
+  entityId    String?
+  description String
+  before      Json?
+  after       Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime    @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([userId])
+  @@index([action])
+}
